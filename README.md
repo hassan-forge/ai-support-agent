@@ -147,6 +147,42 @@ CI runs lint, tests and evals on Python 3.11, 3.12 and 3.13, and type-checks and
 | `GET` | `/audit` | Audit log |
 | `GET` | `/health` | Health check |
 
+## Project layout
+
+```
+app/
+├── agent.py        agent loop, grounding check, approvals and handoffs
+├── llm.py          Claude, OpenAI and mock providers behind one interface
+├── tools.py        lookup_order, create_ticket, issue_refund, each with a risk level
+├── retrieval.py    BM25 over markdown with an idf-weighted coverage gate
+├── store.py        orders, tickets, approvals, conversations, audit log (in memory)
+├── config.py       guardrails: refund review threshold, agent step cap, token budget
+└── main.py         FastAPI endpoints
+data/
+├── docs/           help-center articles the agent answers from
+└── orders.json     sample orders
+evals/              eval cases and a runner that scores any provider
+tests/              31 tests
+web/                Next.js customer chat and support console
+```
+
+## What's deliberately not here
+
+- **No vector database.** BM25 keeps the retrieval readable and dependency-free. The `Retriever.search` interface is the same one I put on top of pgvector or Qdrant in client work.
+- **No database.** The store is in memory so the project runs with one command. The agent only talks to the `Store` class, which is where Postgres goes in.
+- **No auth on the support console.** It is a reference project; in production it sits behind the company's SSO.
+- **No streaming replies.** Answers arrive whole, because the grounding check has to see the full reply before it is sent.
+- **No refunds without a person, by default.** `max_refund_without_review` is 0, so every refund waits for approval. Raise it only if the business wants small refunds automated.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Replies are canned and identical each run | You are on the mock model. Set `LLM_PROVIDER` and the matching API key |
+| The web app shows request errors | Start the API on port 8000 first, or set `API_URL` before building the web app |
+| A question about your product opens a ticket | The docs do not cover it. Add a markdown file to `data/docs`; the coverage gate is doing its job |
+| Approvals disappear after a restart | The store is in memory. Connect a database for anything beyond a demo |
+
 ## Connecting it to your tools
 
 The agent is a plain HTTP API, so it fits into what a team already uses:
