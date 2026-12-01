@@ -166,6 +166,30 @@ tests/              31 tests
 web/                Next.js customer chat and support console
 ```
 
+## Configuration
+
+Set in the environment or `.env` ([`.env.example`](.env.example)).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LLM_PROVIDER` | `mock` | `mock` (offline), `anthropic` or `openai` |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | | Claude credentials and model |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI credentials and model |
+| `MIN_COVERAGE` | `0.5` | Share of the question a doc section must cover to be used as a source |
+| `MAX_AGENT_STEPS` | `4` | Model and tool rounds per message before it hands off |
+| `MAX_TOKENS_PER_CONVERSATION` | `20000` | Token budget per conversation; past it, the agent hands off |
+| `MAX_REFUND_WITHOUT_REVIEW` | `0` | Refunds at or below this skip review. `0` means every refund waits for a person |
+
+## Security
+
+- **Risky actions need a person.** Every tool is marked read or write. Reads run straight away; a refund goes to the approval queue and only runs when someone approves it in the console. The reviewer's name is recorded.
+- **Tool arguments are checked in code, not trusted from the model.** A refund must be above zero and no more than the order total; ticket priority must be one of three values; text fields are length-capped.
+- **No source, no answer.** If a reply has no citation and no tool result behind it, the agent opens a ticket and hands off instead of sending it.
+- **Spend is capped.** Each message gets at most `MAX_AGENT_STEPS` model rounds, and each conversation a token budget, so a looping model or a hostile user cannot run up the bill.
+- **Everything is logged.** Customer messages, replies, tool calls, approval requests and decisions go to the audit log shown in the console.
+- **Known limit: order lookup trusts the order id.** The demo chat has no login, so anyone who knows an order id can look it up. In production the chat runs for a signed-in customer and the lookup checks the order belongs to them.
+- **The console has no login.** Put it behind the company's SSO.
+
 ## What's deliberately not here
 
 - **No vector database.** BM25 keeps the retrieval readable and dependency-free. The `Retriever.search` interface is the same one I put on top of pgvector or Qdrant in client work.
