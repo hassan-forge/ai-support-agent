@@ -121,13 +121,14 @@ docker compose up --build   # API on :8000, web app on :3000
 ## Tests and evals
 
 ```bash
-pytest -q                 # 31 tests: retrieval, agent behaviour, API, provider request formats
+pytest -q                 # 38 tests: retrieval, agent behaviour, API, provider request formats
 python -m evals.run_evals # 13 behaviour checks; set LLM_PROVIDER to score a real model
 ```
 
 The tests cover the parts that tend to break in production:
 
 - the refund doesn't happen until a person approves it
+- an order can never be refunded for more than its total, even across several approvals
 - an answer without a source is never sent
 - model errors and tool loops hand off cleanly
 - unknown tools are refused
@@ -162,7 +163,7 @@ data/
 ├── docs/           help-center articles the agent answers from
 └── orders.json     sample orders
 evals/              eval cases and a runner that scores any provider
-tests/              31 tests
+tests/              38 tests
 web/                Next.js customer chat and support console
 ```
 
@@ -183,7 +184,7 @@ Set in the environment or `.env` ([`.env.example`](.env.example)).
 ## Security
 
 - **Risky actions need a person.** Every tool is marked read or write. Reads run straight away; a refund goes to the approval queue and only runs when someone approves it in the console. The reviewer's name is recorded.
-- **Tool arguments are checked in code, not trusted from the model.** A refund must be above zero and no more than the order total; ticket priority must be one of three values; text fields are length-capped.
+- **Tool arguments are checked in code, not trusted from the model.** A refund must be above zero and no more than what is left to refund on the order, so the same order cannot be refunded twice; ticket priority must be one of three values; text fields are length-capped.
 - **No source, no answer.** If a reply has no citation and no tool result behind it, the agent opens a ticket and hands off instead of sending it.
 - **Spend is capped.** Each message gets at most `MAX_AGENT_STEPS` model rounds, and each conversation a token budget, so a looping model or a hostile user cannot run up the bill.
 - **Everything is logged.** Customer messages, replies, tool calls, approval requests and decisions go to the audit log shown in the console.

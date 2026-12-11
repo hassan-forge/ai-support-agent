@@ -6,6 +6,7 @@ immediately or go to a person for approval, depending on `needs_approval`.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -46,23 +47,54 @@ def _create_ticket(store: Store, args: dict[str, Any]) -> dict[str, Any]:
     return {"ticket": ticket}
 
 
+def _refundable(store: Store, order: dict[str, Any]) -> float:
+    """What is left to refund on an order after earlier refunds."""
+    refunded = sum(r["amount"] for r in store.refunds if r["order_id"] == order["id"])
+    return round(order["total"] - refunded, 2)
+
+
+def _refund_amount(store: Store, order: dict[str, Any], args: dict[str, Any]) -> float | None:
+    """The requested amount, defaulting to what is left to refund. None if it is not a number."""
+    raw = args.get("amount")
+    if raw is None or raw == "":
+        return _refundable(store, order)
+    if isinstance(raw, bool):
+        return None
+    try:
+        amount = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return amount if math.isfinite(amount) else None
+
+
 def _issue_refund(store: Store, args: dict[str, Any]) -> dict[str, Any]:
     order = store.orders.get(str(args.get("order_id", "")).upper())
     if not order:
         return {"error": f"No order found with id {args.get('order_id')}."}
-    amount = float(args.get("amount") or order["total"])
-    if amount <= 0 or amount > order["total"]:
-        return {"error": f"Refund amount must be between 0 and the order total ({order['total']})."}
+    remaining = _refundable(store, order)
+    if remaining <= 0:
+        return {"error": f"Order {order['id']} has already been fully refunded."}
+    amount = _refund_amount(store, order, args)
+    if amount is None:
+        return {"error": f"Refund amount must be a number, got {args.get('amount')!r}."}
+    if amount <= 0 or amount > remaining:
+        return {
+            "error": f"Refund amount must be above 0 and at most {remaining:.2f}, the amount left to refund."
+        }
     refund = {"order_id": order["id"], "amount": round(amount, 2), "reason": args.get("reason", "")}
     store.refunds.append(refund)
-    order["status"] = "refunded"
+    order["status"] = "refunded" if amount >= remaining else "partially_refunded"
     return {"refund": refund}
 
 
 def build_tools(settings: Settings) -> dict[str, Tool]:
     def refund_review(store: Store, args: dict[str, Any]) -> str | None:
         order = store.orders.get(str(args.get("order_id", "")).upper())
-        amount = float(args.get("amount") or (order or {}).get("total", 0))
+        if not order:
+            return None  # the handler rejects it without changing anything
+        amount = _refund_amount(store, order, args)
+        if amount is None or amount <= 0 or amount > _refundable(store, order):
+            return None  # invalid: the handler rejects it, so no person is asked to review it
         if amount > settings.max_refund_without_review:
             return f"Refund of {amount:.2f} is above the auto-approve limit ({settings.max_refund_without_review:.2f})."
         return None
@@ -101,7 +133,7 @@ def build_tools(settings: Settings) -> dict[str, Tool]:
                 "type": "object",
                 "properties": {
                     "order_id": {"type": "string"},
-                    "amount": {"type": "number", "description": "Defaults to the full order total"},
+                    "amount": {"type": "number", "description": "Defaults to the amount left to refund"},
                     "reason": {"type": "string"},
                 },
                 "required": ["order_id", "reason"],
