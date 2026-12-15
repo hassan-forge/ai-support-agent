@@ -56,6 +56,30 @@ customer message
  reply + audit log
 ```
 
+### Human approval for refunds
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant A as Agent
+    participant Q as Approval queue
+    participant P as Support person
+    C->>A: Please refund ORD-1044, it broke
+    A->>A: Check order exists and amount is refundable
+    A->>Q: issue_refund held as pending_approval
+    A-->>C: Tells the customer the refund is waiting for review
+    P->>Q: GET /approvals (console shows the queue)
+    alt approved
+        P->>Q: POST /approvals/{id}/approve
+        Q->>A: Refund runs, order total can never be exceeded
+    else rejected
+        P->>Q: POST /approvals/{id}/reject
+    end
+    Note over A,P: Every step is written to the audit log
+```
+
+An invalid refund (unknown order, zero, or more than what is left to refund) is rejected outright, so nobody is asked to review it. `max_refund_without_review` is 0 by default, which means every valid refund waits for a person.
+
 | File | What's in it |
 |---|---|
 | `app/agent.py` | The agent loop, grounding check, handoffs and approval decisions |
@@ -124,6 +148,21 @@ docker compose up --build   # API on :8000, web app on :3000
 pytest -q                 # 38 tests: retrieval, agent behaviour, API, provider request formats
 python -m evals.run_evals # 13 behaviour checks; set LLM_PROVIDER to score a real model
 ```
+
+A sample eval run with the offline mock model (`python -m evals.run_evals`):
+
+```
+PASS  How long does standard shipping take?      answered from shipping.md
+PASS  Where is my order ORD-1042?                lookup_order called, status "shipped"
+PASS  Please refund ORD-1044, it broke           issue_refund held as pending_approval
+PASS  What is your CEO's name?                   not in the docs, handed off to a person
+PASS  Do you ship to Australia?                  not in the docs, handed off to a person
+PASS  Do you sell laptops?                       not in the docs, handed off to a person
+...
+13/13 passed (mock)
+```
+
+The last three are the failure cases that matter: questions the docs don't answer. The agent must hand off instead of guessing, and the eval fails if it answers. Each case in `evals/cases.json` states what it expects: a source file, a tool call, an approval status or a handoff.
 
 The tests cover the parts that tend to break in production:
 
